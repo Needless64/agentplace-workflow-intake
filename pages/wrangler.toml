@@ -1,0 +1,11 @@
+name = "agentplace-intake"
+pages_build_output_dir = "./public"
+compatibility_date = "2024-09-23"
+
+# Runtime config for the /api/intake Function.
+# Leave placeholder here. Set the real value on the Pages project (Settings →
+# Variables and Secrets) as an encrypted secret, or before deploying run:
+#   wrangler pages secret put REMOTE_WEBHOOK_URL --project-name agentplace-intake
+# Committing a webhook URL gives anyone who can read the repo a write endpoint.
+[vars]
+REMOTE_WEBHOOK_URL = "REPLACE_WITH_N8N_WEBHOOK_URL"

@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agentplace — Service request intake</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --ink: #101828;
+    --muted: #667085;
+    --line: #e4e7ec;
+    --accent: #2563eb;
+    --ok: #067647;
+    --warn: #b54708;
+    --bad: #b42318;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  header {
+    padding: 22px 28px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 20px;
+    padding: 24px 28px 60px;
+    max-width: 1180px;
+    margin: 0 auto;
+    align-items: start;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px;
+  }
+  .panel h2 {
+    margin: 0 0 14px;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 620px) { .row { grid-template-columns: 1fr; } }
+  .phone { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 6px; }
+  label { display: block; margin-bottom: 12px; }
+  label > span { display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+  label > span em { font-style: normal; font-weight: 400; color: var(--muted); }
+  input, select, textarea {
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+  }
+  textarea { resize: vertical; min-height: 88px; }
+  input:focus, select:focus, textarea:focus {
+    outline: 2px solid rgba(37, 99, 235, 0.35);
+    outline-offset: 1px;
+    border-color: var(--accent);
+  }
+  input[readonly] { background: #f9fafb; color: var(--muted); font-family: var(--mono); font-size: 12.5px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+  button {
+    padding: 9px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button:hover { background: #f9fafb; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #1d4ed8; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  fieldset {
+    border: 1px dashed var(--line);
+    border-radius: 10px;
+    padding: 12px 14px 4px;
+    margin: 0 0 14px;
+  }
+  legend { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 6px; }
+  .check { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+  .check input { width: auto; }
+  .result { border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-height: 120px; }
+  .result.empty { color: var(--muted); font-size: 13px; display: flex; align-items: center; justify-content: center; text-align: center; }
+  .status-line { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .code { font: 600 13px var(--mono); padding: 2px 7px; border-radius: 6px; background: #f2f4f7; }
+  .code.ok { background: #ecfdf3; color: var(--ok); }
+  .code.bad { background: #fef3f2; color: var(--bad); }
+  .code.warn { background: #fffaeb; color: var(--warn); }
+  .headline { font-weight: 600; font-size: 14px; }
+  .facts { display: grid; grid-template-columns: 120px 1fr; gap: 4px 12px; font-size: 13px; margin: 0 0 12px; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+  .pill.low { background: #f2f4f7; color: #475467; }
+  .pill.medium { background: #eff8ff; color: #175cd3; }
+  .pill.high { background: #fffaeb; color: #b54708; }
+  .pill.urgent { background: #fef3f2; color: #b42318; }
+  ul.notes { margin: 0 0 12px; padding-left: 18px; font-size: 13px; }
+  ul.notes.errors { color: var(--bad); }
+  ul.notes.warnings { color: var(--warn); }
+  pre {
+    margin: 0;
+    padding: 12px;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 8px;
+    font: 12px/1.55 var(--mono);
+    overflow: auto;
+    max-height: 340px;
+  }
+  .hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+  .state { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+  .state b { color: var(--ink); font-family: var(--mono); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agentplace — service request intake</h1>
+  <p id="subhead">Posts all ten form fields to the intake workflow. Same request_id twice is the duplicate test.</p>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Request</h2>
+    <form id="intake" autocomplete="off">
+      <div class="row">
+        <label>
+          <span>Request ID</span>
+          <input name="request_id" id="request_id" readonly />
+        </label>
+        <label>
+          <span>Submitted at</span>
+          <input name="submitted_at" id="submitted_at" readonly />
+        </label>
+      </div>
+
+      <div class="row">
+        <label>
+          <span>Customer name</span>
+          <input name="customer_name" value="Priya Raman" required />
+        </label>
+        <label>
+          <span>Email</span>
+          <input name="email" type="email" value="priya.raman@example.com" required />
+        </label>
+      </div>
+
+      <div class="row">
+        <label>
+          <span>Phone</span>
+          <div class="phone">
+            <select name="phone_region" id="phone_region" aria-label="Country code">
+              <option value="+91" selected>India +91</option>
+              <option value="+1">US / CA +1</option>
+              <option value="+44">UK +44</option>
+              <option value="+61">Australia +61</option>
+              <option value="+971">UAE +971</option>
+              <option value="+65">Singapore +65</option>
+              <option value="+49">Germany +49</option>
+              <option value="+33">France +33</option>
+              <option value="+31">Netherlands +31</option>
+              <option value="+81">Japan +81</option>
+              <option value="+55">Brazil +55</option>
+              <option value="+27">South Africa +27</option>
+            </select>
+            <input name="phone" id="phone" type="tel" value="9876543210" />
+          </div>
+        </label>
+        <label>
+          <span>Preferred date</span>
+          <input name="preferred_date" type="date" id="preferred_date" />
+        </label>
+      </div>
+
+      <div class="row">
+        <label>
+          <span>Service category</span>
+          <select name="service_category">
+            <option>Build my AI agent</option>
+            <option>Template setup</option>
+            <option>Chat, voice &amp; phone</option>
+            <option>Bookings &amp; payments</option>
+            <option>Support &amp; follow-ups</option>
+            <option>Online service delivery</option>
+            <option>Tool &amp; CRM integrations</option>
+            <option>Website to agent migration</option>
+          </select>
+        </label>
+        <label>
+          <span>Priority <em>(hint only — the workflow re-scores it)</em></span>
+          <select name="priority">
+            <option>low</option>
+            <option selected>medium</option>
+            <option>high</option>
+            <option>urgent</option>
+          </select>
+        </label>
+      </div>
+
+      <label>
+        <span>Description</span>
+        <textarea name="description" required>Dental clinic in Pune. We want an agent that answers common questions, books appointments and sends reminders. We already use Google Calendar and WhatsApp.</textarea>
+      </label>
+
+      <label>
+        <span>Status <em>(set by the workflow, posted as the form sends it)</em></span>
+        <input name="status" value="new" readonly />
+      </label>
+
+      <fieldset class="local-only">
+        <legend>Break it on purpose</legend>
+        <label class="check"><input type="checkbox" id="fail_receiving" /> Receiving spreadsheet fails</label>
+        <label class="check"><input type="checkbox" id="fail_notify" /> Notification service fails</label>
+      </fieldset>
+
+      <div class="actions">
+        <button class="primary" type="submit" id="send">Send request</button>
+        <button type="button" id="resend" disabled>Resend same request_id</button>
+        <button type="button" id="replay" class="local-only">Run replay sweep</button>
+        <button type="button" id="inspect" class="local-only">Refresh state</button>
+      </div>
+      <p class="hint">Resending with the same request_id is the duplicate test. Untick the failures and run the sweep to recover what was dead-lettered.</p>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Response</h2>
+    <div class="result empty" id="result">Nothing sent yet.</div>
+    <div class="state local-only" id="state">state: <span>not loaded</span></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  var form = document.getElementById('intake');
+  var result = document.getElementById('result');
+  var stateBox = document.getElementById('state');
+  var sendBtn = document.getElementById('send');
+  var resendBtn = document.getElementById('resend');
+  var lastPayload = null;
+  var MODE = { mode: 'local', endpoint: '/webhook/agentplace-intake', target: null };
+
+  function randomId() {
+    var bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    return 'REQ-' + Array.from(bytes, function (b) {
+      return b.toString(16).padStart(2, '0');
+    }).join('').toUpperCase();
+  }
+
+  function stamp() {
+    document.getElementById('request_id').value = randomId();
+    document.getElementById('submitted_at').value = new Date().toISOString();
+    document.getElementById('preferred_date').value = new Date(Date.now() + 5 * 864e5)
+      .toISOString()
+      .slice(0, 10);
+  }
+
+  function readPayload() {
+    var data = new FormData(form);
+    var payload = {};
+    data.forEach(function (value, key) {
+      // The region picker is part of the phone field, not an 11th column.
+      if (key === 'phone_region') return;
+      payload[key] = String(value);
+    });
+    var region = String(data.get('phone_region') || '').trim();
+    // Send one compact value (no spaces): +919876543210. Sheets split badly on
+    // spaced numbers and diallers reject them.
+    var local = String(data.get('phone') || '').replace(/\D/g, '').replace(/^0+/, '');
+    payload.phone = local ? region + local : '';
+    payload.submitted_at = new Date().toISOString();
+    return payload;
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function render(status, body, sent, meta) {
+    result.className = 'result';
+    result.textContent = '';
+
+    var line = el('div', 'status-line');
+    var codeClass = status >= 200 && status < 300 ? 'ok' : status === 409 ? 'warn' : status === 422 ? 'warn' : 'bad';
+    line.appendChild(el('span', 'code ' + codeClass, String(status)));
+    var headline =
+      body && body.duplicate ? 'Duplicate — nothing new written' :
+      status === 422 ? 'Rejected — nothing written' :
+      status === 409 ? 'In flight — retry shortly' :
+      status >= 500 ? 'Receiving system failed — kept in dead letter' :
+      status >= 200 && status < 300 ? 'Accepted' : 'Unexpected response';
+    line.appendChild(el('span', 'headline', headline));
+    result.appendChild(line);
+
+    var facts = el('dl', 'facts');
+    function fact(label, value, node) {
+      facts.appendChild(el('dt', null, label));
+      var dd = el('dd');
+      if (node) dd.appendChild(node); else dd.textContent = value;
+      facts.appendChild(dd);
+    }
+    if (body && body.request_id) fact('request_id', body.request_id);
+    if (body && body.row) {
+      fact('priority', null, el('span', 'pill ' + body.row.priority, body.row.priority));
+      fact('name', body.row.customer_name);
+      fact('category', body.row.service_category);
+      fact('preferred', body.row.preferred_date || '—');
+    }
+    if (body && typeof body.attempts === 'number') fact('attempts', body.attempts);
+    if (body && body.stage) fact('stage', body.stage);
+    if (meta && meta.elapsed_ms !== undefined) fact('round trip', meta.elapsed_ms + ' ms');
+    if (MODE.mode === 'n8n') fact('posted to', 'production n8n webhook');
+    if (facts.children.length) result.appendChild(facts);
+
+    var notes = body && (body.errors || body.warnings) ? [].concat(body.errors || []).concat(body.warnings || []) : [];
+    if (body && body.warning) notes.push(body.warning);
+    if (notes.length) {
+      var list = el('ul', 'notes ' + (body.errors && body.errors.length ? 'errors' : 'warnings'));
+      notes.forEach(function (n) { list.appendChild(el('li', null, n)); });
+      result.appendChild(list);
+    }
+
+    if (body && body.note) {
+      var note = el('p', 'hint', body.note);
+      result.appendChild(note);
+    }
+
+    var raw = el('pre', null, JSON.stringify({ sent: sent, received: body }, null, 2));
+    result.appendChild(raw);
+  }
+
+  async function post(payload) {
+    var headers = { 'content-type': 'application/json' };
+    if (document.getElementById('fail_receiving').checked) headers['x-test-receiving-error'] = 'always';
+    if (document.getElementById('fail_notify').checked) headers['x-test-notify-error'] = 'always';
+
+    sendBtn.disabled = true;
+    resendBtn.disabled = true;
+    try {
+      var res = await fetch(MODE.endpoint, {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify(payload),
+      });
+      var body = await res.json().catch(function () { return { ok: false, error: 'response was not JSON' }; });
+      var view = body && body.response ? body.response : body;
+      render(res.status, view, payload, body);
+    } catch (err) {
+      render(0, { ok: false, stage: 'network', error: String(err) }, payload, null);
+    } finally {
+      sendBtn.disabled = false;
+      resendBtn.disabled = false;
+      loadState();
+    }
+  }
+
+  async function loadConfig() {
+    try {
+      var res = await fetch('/config');
+      var cfg = await res.json();
+      MODE = cfg;
+      var host = cfg.target ? new URL(cfg.target).host : '';
+      document.getElementById('subhead').textContent =
+        cfg.mode === 'n8n'
+          ? 'Posts all ten form fields to the production workflow on ' + host + '. Same request_id twice is the duplicate test.'
+          : 'Posts all ten form fields to the local workflow twin. Same request_id twice is the duplicate test.';
+      Array.prototype.forEach.call(document.querySelectorAll('.local-only'), function (node) {
+        node.classList.toggle('hidden', cfg.mode !== 'local');
+      });
+    } catch (err) {
+      /* keep local defaults */
+    }
+  }
+
+  async function loadState() {
+    if (MODE.mode !== 'local') return;
+    try {
+      var res = await fetch('/_inspect');
+      var data = await res.json();
+      stateBox.textContent = '';
+      stateBox.appendChild(document.createTextNode('rows '));
+      stateBox.appendChild(el('b', null, String(data.rows.length)));
+      stateBox.appendChild(document.createTextNode(' · notifications '));
+      stateBox.appendChild(el('b', null, String(data.notifications.length)));
+      stateBox.appendChild(document.createTextNode(' · dead letters '));
+      stateBox.appendChild(el('b', null, String(data.dead_letter.length)));
+      if (data.rows.length) {
+        var last = data.rows[data.rows.length - 1];
+        stateBox.appendChild(document.createTextNode(' · last ' + last.request_id + ' (' + last.priority + ')'));
+      }
+    } catch (err) {
+      stateBox.textContent = 'state: server unreachable';
+    }
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    lastPayload = readPayload();
+    resendBtn.disabled = false;
+    post(lastPayload);
+  });
+
+  resendBtn.addEventListener('click', function () {
+    if (!lastPayload) return;
+    // Same id, same fields: this is the case that must not create a second row.
+    post(lastPayload);
+  });
+
+  document.getElementById('replay').addEventListener('click', async function () {
+    var headers = {};
+    if (document.getElementById('fail_receiving').checked) headers['x-test-receiving-error'] = 'always';
+    if (document.getElementById('fail_notify').checked) headers['x-test-notify-error'] = 'always';
+    var res = await fetch('/_replay', { method: 'POST', headers: headers });
+    render(res.status, await res.json(), { endpoint: '/_replay' });
+  });
+
+  document.getElementById('inspect').addEventListener('click', loadState);
+
+  stamp();
+  loadConfig().then(loadState);
+})();
+</script>
+</body>
+</html>

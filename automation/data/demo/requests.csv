@@ -1,0 +1,5 @@
+request_id,customer_name,email,phone,service_category,description,preferred_date,priority,status,submitted_at
+8c1e55a4-2f30-4d37-9a12-7b0f6e1d4a55,Priya Raman,priya.raman@example.com,+919876543210,Build my AI agent,"Dental clinic in Pune, needs booking and reminders.",2027-03-14,high,new,2026-03-02T09:15:00.000Z
+c4a7d1f0-2b59-4e83-9d61-5f3a8c02b7e1,Priya Nair,priya@northgate.test,+919000011111,Support & follow-ups,"Agent is down and no bookings are coming through.",2027-03-25,urgent,new,2026-03-02T10:00:00.000Z
+d9e2b6c1-7f04-4a3e-b825-1c6d4e9f8a33,Tom Baker,tom@northgate.test,+919000033333,Bookings & payments,"Calendar and payment links, demo next week.",2027-03-16,high,new,2026-03-02T10:05:00.000Z
+b0d9c7e2-51aa-4d0f-8c33-6e2f1a9b7c40,Marco Reyes,marco@northgate.test,+919000022222,Website to agent migration,"Agent is down, studio needs the migration urgently.",2027-03-20,urgent,new,2026-03-02T09:20:00.000Z

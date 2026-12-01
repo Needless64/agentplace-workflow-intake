@@ -1,0 +1,80 @@
+{
+  "requests": {
+    "8c1e55a4-2f30-4d37-9a12-7b0f6e1d4a55": {
+      "status": "done",
+      "row": {
+        "request_id": "8c1e55a4-2f30-4d37-9a12-7b0f6e1d4a55",
+        "customer_name": "Priya Raman",
+        "email": "priya.raman@example.com",
+        "phone": "+919876543210",
+        "service_category": "Build my AI agent",
+        "description": "Dental clinic in Pune, needs booking and reminders.",
+        "preferred_date": "2027-03-14",
+        "priority": "high",
+        "status": "new",
+        "submitted_at": "2026-03-02T09:15:00.000Z",
+        "priority_reason": "as declared by the customer",
+        "priority_raw": "high"
+      },
+      "notified": true,
+      "updated_at": "2026-12-01T19:41:20.579Z"
+    },
+    "c4a7d1f0-2b59-4e83-9d61-5f3a8c02b7e1": {
+      "status": "done",
+      "row": {
+        "request_id": "c4a7d1f0-2b59-4e83-9d61-5f3a8c02b7e1",
+        "customer_name": "Priya Nair",
+        "email": "priya@northgate.test",
+        "phone": "+919000011111",
+        "service_category": "Support & follow-ups",
+        "description": "Agent is down and no bookings are coming through.",
+        "preferred_date": "2027-03-25",
+        "priority": "urgent",
+        "status": "new",
+        "submitted_at": "2026-03-02T10:00:00.000Z",
+        "priority_reason": "description mentions \"burst\" (declared low)",
+        "priority_raw": "low"
+      },
+      "notified": true,
+      "updated_at": "2026-12-01T19:41:52.917Z"
+    },
+    "d9e2b6c1-7f04-4a3e-b825-1c6d4e9f8a33": {
+      "status": "done",
+      "row": {
+        "request_id": "d9e2b6c1-7f04-4a3e-b825-1c6d4e9f8a33",
+        "customer_name": "Tom Baker",
+        "email": "tom@northgate.test",
+        "phone": "+919000033333",
+        "service_category": "Bookings & payments",
+        "description": "Calendar and payment links, demo next week.",
+        "preferred_date": "2027-03-16",
+        "priority": "high",
+        "status": "new",
+        "submitted_at": "2026-03-02T10:05:00.000Z",
+        "priority_reason": "requested within 1 day",
+        "priority_raw": ""
+      },
+      "notified": true,
+      "updated_at": "2026-12-01T19:41:53.305Z"
+    },
+    "b0d9c7e2-51aa-4d0f-8c33-6e2f1a9b7c40": {
+      "status": "done",
+      "row": {
+        "request_id": "b0d9c7e2-51aa-4d0f-8c33-6e2f1a9b7c40",
+        "customer_name": "Marco Reyes",
+        "email": "marco@northgate.test",
+        "phone": "+919000022222",
+        "service_category": "Website to agent migration",
+        "description": "Agent is down, studio needs the migration urgently.",
+        "preferred_date": "2027-03-20",
+        "priority": "urgent",
+        "status": "new",
+        "submitted_at": "2026-03-02T09:20:00.000Z",
+        "priority_reason": "as declared by the customer",
+        "priority_raw": "urgent"
+      },
+      "notified": true,
+      "updated_at": "2026-12-01T19:41:53.527Z"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+# Local config and runtime secrets — never commit these
+.env
+.dev.vars
+pages/.dev.vars
+automation/.mcp-token.json
+
+# Runtime state / logs
+automation/data/*.log
+pages/.wrangler/
+
+# Tooling
+node_modules/
+.DS_Store

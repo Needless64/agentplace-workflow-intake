@@ -1,0 +1,535 @@
+{
+  "name": "Agentplace – Request Intake (dedupe + dead letter)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agentplace-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-intake",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        260,
+        300
+      ],
+      "webhookId": "agentplace-intake"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const crypto = require('crypto');\nconst EMAIL_RE = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/;\nconst ID_RE = /^[A-Za-z0-9_-]{6,64}$/;\nconst PHONE_RE = /^[+()\\d][+()\\d\\s.-]{5,23}$/;\nconst DATE_RE = /^\\d{4}-\\d{2}-\\d{2}$/;\n\nfunction text(v) {\n  if (v == null) return '';\n  return typeof v === 'string' ? v.trim() : String(v).trim();\n}\n\nfunction fingerprint(p) {\n  const norm = [\n    text(p.email).toLowerCase(),\n    text(p.service_category).toLowerCase(),\n    text(p.description).replace(/\\s+/g, ' ').toLowerCase(),\n    text(p.preferred_date),\n  ].join('|');\n  return crypto.createHash('sha256').update(norm).digest('hex').slice(0, 32);\n}\n\nfunction normaliseDate(v) {\n  if (v == null || v === '') return '';\n  const s = text(v);\n  const d = DATE_RE.test(s) ? new Date(s + 'T00:00:00Z') : new Date(s);\n  return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);\n}\n\nconst body = $input.first().json.body || {};\nconst errors = [];\nconst warnings = [];\n\nconst customer_name = text(body.customer_name);\nconst email = text(body.email);\nconst service_category = text(body.service_category);\nconst description = text(body.description);\n\n// Blocking: without these there is no request to act on.\nif (!customer_name || customer_name.length > 120) errors.push('customer_name: required, max 120 chars');\nif (!email || !EMAIL_RE.test(email)) errors.push('email: required, must look like an address');\nif (!service_category || service_category.length > 120) errors.push('service_category: required, max 120 chars');\nif (!description || description.length > 4000) errors.push('description: required, max 4000 chars');\nif (text(body.request_id) && !ID_RE.test(text(body.request_id))) {\n  errors.push('request_id: 6-64 chars of A-Z a-z 0-9 _ -');\n}\n\n// Soft: never drop a real customer over a bad dropdown value.\nlet phone = text(body.phone).replace(/[^+\\d()\\s.-]/g, '');\nconst digits = phone.replace(/\\D/g, '');\nif (!phone) {\n  warnings.push('phone: missing - no callback number');\n} else if (!PHONE_RE.test(phone) || digits.length < 7 || digits.length > 15) {\n  warnings.push('phone: not a usable number - stored as given');\n} else {\n  // Spaces, dashes and brackets break sheets and diallers: store +919876543210.\n  phone = '+' + digits.replace(/^00/, '');\n}\n\nlet preferred_date = normaliseDate(body.preferred_date);\nif (preferred_date === null) {\n  warnings.push('preferred_date: unparseable - stored empty');\n  preferred_date = '';\n}\n\n// Priority is not decided here - the next node evaluates it against the text.\nconst priority_raw = text(body.priority).toLowerCase();\n\nlet submitted_at = new Date().toISOString();\nconst rawSubmitted = text(body.submitted_at);\nif (rawSubmitted) {\n  const d = new Date(rawSubmitted);\n  if (isNaN(d.getTime())) warnings.push('submitted_at: unparseable - using receipt time');\n  else submitted_at = d.toISOString();\n} else {\n  warnings.push('submitted_at: missing - using receipt time');\n}\n\n// The agent should send a stable request_id. If it forgets, derive one from the\n// content so an identical resubmission still collapses into a single row.\nconst requestId = text(body.request_id) || fingerprint(body);\n\nreturn [{\n  json: {\n    valid: errors.length === 0,\n    errors: errors,\n    warnings: warnings,\n    row: {\n      request_id: requestId,\n      customer_name: customer_name,\n      email: email,\n      phone: phone,\n      service_category: service_category,\n      description: description,\n      preferred_date: preferred_date,\n      status: 'new',\n      submitted_at: submitted_at,\n    },\n    priority_raw: priority_raw,\n  },\n}];"
+      },
+      "id": "validate-request",
+      "name": "Validate request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "payload-valid",
+      "name": "Payload valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        780,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Priority is scored, not trusted. The dropdown is one input; the wording of the\n// description and the requested date are the other. Scale: low < medium < high < urgent.\n// The higher of the two wins, so an explicit choice is never downgraded.\nconst RANK = { low: 0, medium: 1, high: 2, urgent: 3 };\nconst ALIASES = {\n  low: 'low', minor: 'low', 'low priority': 'low', 'not urgent': 'low',\n  medium: 'medium', normal: 'medium', standard: 'medium', moderate: 'medium',\n  high: 'high', important: 'high', 'high priority': 'high',\n  urgent: 'urgent', asap: 'urgent', critical: 'urgent', emergency: 'urgent',\n};\nconst URGENT_SIGNALS = [\n  'outage', 'not working', \"isn't working\", 'stopped working', 'broken',\n  'data loss', 'security breach', 'locked out', 'double charge', 'charged twice',\n  'refund failed', 'emergency', 'agent is down', 'site is down',\n];\nconst HIGH_SIGNALS = [\n  'urgent', 'asap', 'today', 'tonight', 'tomorrow', 'same day', 'this week',\n  'deadline', 'demo', 'pilot', 'go live', 'goes live', 'launch', 'blocked',\n];\n\nconst item = $input.first().json;\nconst row = item.row;\nif (!row) return $input.all();\n\nconst raw = item.priority_raw || '';\nconst haystack = (String(row.description || '') + ' ' + String(row.service_category || '')).toLowerCase();\n\nlet derived = null;\nlet reason = '';\nconst urgentHit = URGENT_SIGNALS.find(function (s) { return haystack.indexOf(s) !== -1; });\nconst highHit = HIGH_SIGNALS.find(function (s) { return haystack.indexOf(s) !== -1; });\n\nif (urgentHit) {\n  derived = 'urgent';\n  reason = 'description mentions \"' + urgentHit + '\"';\n} else if (highHit) {\n  derived = 'high';\n  reason = 'description mentions \"' + highHit + '\"';\n}\n\nif (row.preferred_date) {\n  // Calendar-date difference, not an instant difference: \"tomorrow\" is 1 day\n  // away even when the request arrives at 11pm.\n  const today = new Date().toISOString().slice(0, 10);\n  const days = Math.round((Date.parse(row.preferred_date + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);\n  if (days <= 0 && (!derived || RANK[derived] < RANK.urgent)) {\n    derived = 'urgent';\n    reason = 'requested for ' + (days === 0 ? 'today' : 'a past date');\n  } else if (days <= 2 && (!derived || RANK[derived] < RANK.high)) {\n    derived = 'high';\n    reason = 'requested within ' + days + ' day' + (days === 1 ? '' : 's');\n  }\n}\n\nconst declared = raw ? (ALIASES[raw] || null) : null;\nlet priority = 'medium';\nlet why = 'no urgency signals - default';\n\nif (declared && derived) {\n  if (RANK[declared] >= RANK[derived]) {\n    priority = declared;\n    why = 'as declared by the customer';\n  } else {\n    priority = derived;\n    why = reason + ' (declared ' + declared + ')';\n  }\n} else if (declared) {\n  priority = declared;\n  why = 'as declared by the customer';\n} else if (derived) {\n  priority = derived;\n  why = reason;\n}\n\nrow.priority = priority;\nrow.priority_reason = why;\nrow.priority_raw = raw;\nreturn [{ json: { row: row } }];"
+      },
+      "id": "evaluate-priority",
+      "name": "Evaluate priority",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        910,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Static data is the lock: it survives between executions of this workflow, so a\n// second delivery of the same request_id never reaches the spreadsheet.\nconst store = $getWorkflowStaticData('global');\nstore.requests = store.requests || {};\nconst seen = store.requests;\nconst STALE_MS = 10 * 60 * 1000;\n\nreturn $input.all().map(function (item) {\n  const row = item.json.row;\n  if (!row || !row.request_id) {\n    return { json: { request_id: null, dedupe_state: 'proceed' } };\n  }\n  const rec = seen[row.request_id];\n  let state = 'proceed';\n\n  if (rec && rec.status === 'done') {\n    state = 'done';\n  } else if (rec && rec.status === 'row_written_notify_failed') {\n    // Row is already in the sheet; skip the append, re-run the notification.\n    state = 'notify_only';\n    seen[row.request_id].at = Date.now();\n  } else if (rec && rec.status === 'in_flight' && Date.now() - rec.at < STALE_MS) {\n    state = 'in_flight';\n  }\n\n  if (state === 'proceed') {\n    seen[row.request_id] = { status: 'in_flight', at: Date.now() };\n  }\n\n  return { json: Object.assign({}, row, { dedupe_state: state }) };\n});"
+      },
+      "id": "dedupe-guard",
+      "name": "Dedupe guard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-done",
+              "leftValue": "={{ $json.dedupe_state }}",
+              "rightValue": "done",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "already-done",
+      "name": "Already recorded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-notify-only",
+              "leftValue": "={{ $json.dedupe_state }}",
+              "rightValue": "notify_only",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "notification-only",
+      "name": "Notification only?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "requests",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "request_id": "={{ $json.request_id }}",
+            "customer_name": "={{ $json.customer_name }}",
+            "email": "={{ $json.email }}",
+            "phone": "={{ $json.phone }}",
+            "service_category": "={{ $json.service_category }}",
+            "description": "={{ $json.description }}",
+            "preferred_date": "={{ $json.preferred_date }}",
+            "priority": "={{ $json.priority }}",
+            "status": "={{ $json.status }}",
+            "submitted_at": "={{ $json.submitted_at }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "append-spreadsheet",
+      "name": "Append to spreadsheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1560,
+        460
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Every retry was exhausted. Nothing was written, so nothing is notified.\n// The payload is kept so it can be replayed with the same request_id.\nconst store = $getWorkflowStaticData('global');\nlet row = {};\ntry {\n  row = $('Dedupe guard').all()[0].json;\n} catch (e) {\n  row = {};\n}\nlet message = 'spreadsheet append failed';\ntry {\n  message = String($input.first().json.error || message);\n} catch (e) {\n  message = String(e);\n}\n\nif (row.request_id && store.requests && store.requests[row.request_id]) {\n  delete store.requests[row.request_id]; // release the lock so a replay can proceed\n}\n\nreturn [{\n  json: {\n    ok: false,\n    stage: 'receiving_system',\n    request_id: row.request_id || null,\n    attempts: 3,\n    dead_letter: true,\n    error: message,\n    note: 'Not saved. Retry with the same request_id.',\n  },\n}];"
+      },
+      "id": "dead-letter",
+      "name": "Dead letter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ops@example.com",
+        "subject": "=[{{ $json.priority }}] {{ $json.service_category }} request [{{ $json.request_id }}]",
+        "message": "=Request {{ $json.request_id }}\\n\\n{{ $json.customer_name }} <{{ $json.email }}> {{ $json.phone }}\\nService: {{ $json.service_category }}\\nPreferred date: {{ $json.preferred_date || \"any\" }}\\nPriority: {{ $json.priority }}\\nSubmitted: {{ $json.submitted_at }}\\n\\n{{ $json.description }}",
+        "options": {}
+      },
+      "id": "notify-ops",
+      "name": "Notify ops",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1820,
+        160
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const store = $getWorkflowStaticData('global');\n$input.all().forEach(function (item) {\n  const id = item.json.request_id;\n  if (id && store.requests && store.requests[id]) {\n    store.requests[id].status = 'done';\n    store.requests[id].notified = true;\n  }\n});\nreturn $input.all().map(function (item) {\n  return {\n    json: {\n      ok: true,\n      duplicate: item.json.dedupe_state === 'done',\n      request_id: item.json.request_id,\n      row: item.json,\n      notified: true,\n    },\n  };\n});"
+      },
+      "id": "finalise",
+      "name": "Finalise",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The sheet write succeeded, the notification did not. Keep the row, flag it for\n// a retry instead of rolling back work that already happened.\nconst store = $getWorkflowStaticData('global');\nlet row = {};\ntry {\n  row = $('Append to spreadsheet').all()[0].json;\n} catch (e) {\n  row = {};\n}\nlet message = 'unknown error';\ntry {\n  message = $input.first().json.error || message;\n} catch (e) {\n  message = String(e);\n}\n\nconst id = row.request_id;\nif (id && store.requests && store.requests[id]) {\n  store.requests[id].status = 'row_written_notify_failed';\n  store.requests[id].notified = false;\n}\n\nreturn [{\n  json: {\n    ok: true,\n    stage: 'notify',\n    request_id: id,\n    row,\n    notified: false,\n    warning: 'Row saved but notification failed: ' + message,\n  },\n}];"
+      },
+      "id": "mark-notify-failed",
+      "name": "Mark notify failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, stage: \"validation\", errors: $json.errors, warnings: $json.warnings }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "respond-422-invalid",
+      "name": "Respond 422 Invalid",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, duplicate: true, request_id: $json.request_id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-200-duplicate",
+      "name": "Respond 200 Duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-200-success",
+      "name": "Respond 200 Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2340,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "respond-502-dlq",
+      "name": "Respond 502 DLQ",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2080,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-200-notify-failed",
+      "name": "Respond 200 Notify Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2340,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate request": {
+      "main": [
+        [
+          {
+            "node": "Payload valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payload valid?": {
+      "main": [
+        [
+          {
+            "node": "Evaluate priority",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 422 Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate priority": {
+      "main": [
+        [
+          {
+            "node": "Dedupe guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedupe guard": {
+      "main": [
+        [
+          {
+            "node": "Already recorded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already recorded?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notification only?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notification only?": {
+      "main": [
+        [
+          {
+            "node": "Notify ops",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append to spreadsheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append to spreadsheet": {
+      "main": [
+        [
+          {
+            "node": "Notify ops",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dead letter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dead letter": {
+      "main": [
+        [
+          {
+            "node": "Respond 502 DLQ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify ops": {
+      "main": [
+        [
+          {
+            "node": "Finalise",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark notify failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalise": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark notify failed": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Notify Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "UTC"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
