@@ -3,10 +3,12 @@
 Connecting an Agentplace agent to a spreadsheet, a notification, and a failure
 path that doesn't lose requests.
 
-**Result: no request is lost or duplicated.** Every delivery is keyed on
-`request_id`; a repeat is a 200 no-op that echoes the original row, and a
-spreadsheet outage is retried three times and then dead-lettered with the full
-payload so it can be replayed.
+**Result: no request is lost or duplicated** in the workflow under test. Every
+delivery is keyed on `request_id`; a repeat is a 200 no-op that echoes the
+original row, and a spreadsheet outage is retried three times and then
+dead-lettered with the full payload so it can be replayed. The hosted n8n
+instance still answers with an older flow, so that guarantee starts when the
+export is imported — see [Limitations](#limitations).
 
 ```
 agent (Luna) -> webhook -> validate -> evaluate priority -> dedupe guard -> spreadsheet -> notify -> 200
@@ -29,11 +31,32 @@ agent (Luna) -> webhook -> validate -> evaluate priority -> dedupe guard -> spre
 | `pages/` | The Cloudflare Pages deployment: static form plus `/api/intake` and `/config` Functions. |
 | `automation/build-pages.js` | Copies `form.html` into `pages/public/index.html` for deployment. |
 | `automation/mcp-client.js` | Optional: talks to the n8n MCP endpoint over OAuth. Not needed to run anything here. |
-| `docs/RESULTS.md` | Test results, actual output, and the limitations I found. |
+| `docs/RESULTS.md` | Test results, actual output, and the full limitations table. |
+| Live agent | https://zaww5semx5vs.run.agentplace.io — the Agentplace build of the Luna intake agent. |
 
 There is a **plain-Node twin** of the n8n workflow because proving "no duplicates"
 needs the failure cases to actually run. The n8n export needs a host, a Google
 account and a Gmail account; that twin needs nothing but Node 18+.
+
+---
+
+## The Agentplace side
+
+**Live agent:** https://zaww5semx5vs.run.agentplace.io
+
+Luna is the intake agent. It asks for name, phone, email, service category, a
+description of the business, a preferred start date and a priority — one question
+at a time — reads the email back, then calls `submit_request` once. Every
+conversational request gets one `request_id`, reused on retries, which is the
+detail that makes dedupe work.
+
+The agent and the deployed form are two entry points into the same pipeline.
+Both POST the same ten-column JSON to the same webhook and both get the same
+verdict. The form exists so the automation can be exercised without the agent,
+and so the failure cases are reproducible.
+
+`agent/system-prompt.md` is the persona plus the exact JSON contract; the
+`submit_request` tool's URL is configured in Agentplace and is not in this repo.
 
 ---
 
@@ -190,7 +213,48 @@ in `docs/RESULTS.md` under Limitations, with the Postgres fix that closes them.
 
 ---
 
+## Limitations
+
+This is a working submission, not a finished product. The full table (impact and
+fix per item) is in `docs/RESULTS.md`. The ones that matter most:
+
+- **The live n8n instance is not running this export yet.** It currently
+  answers with an older flow: the same `request_id` twice returns
+  `duplicate: false` and sends a second email. Dedupe starts working when
+  `workflows/agentplace-request-intake.n8n.json` is imported and activated.
+- **The webhook is public and unauthenticated.** The Pages proxy keeps the path
+  out of page source, but anyone who learns the URL can POST. There is no API
+  key, rate limit or origin check.
+- **The chain is synchronous.** Browser → Pages Function (20 s abort) → n8n
+  (~100 s timeout) → Sheets + Gmail. A slow Sheets call can return 504 to the
+  customer while the row still lands.
+- **No queue at the edge.** If the Function or tab dies after forwarding, nothing
+  retries automatically. At-least-once delivery relies on the caller reusing
+  `request_id`.
+- **Failure hooks are local only.** `x-test-receiving-error` and
+  `x-test-notify-error` are dropped by the proxy, so outages cannot be triggered
+  from the deployed form.
+- **Config is split.** The repo ships a placeholder for `REMOTE_WEBHOOK_URL`; the
+  real value lives on the Pages project. Deploying the repo as-is returns 500
+  `config` from `/api/intake` until the variable is set.
+- **No edge observability.** 5xx at Pages is not logged or alerted, and dead
+  letters are invisible to the customer and to the ops inbox.
+- **State is per-instance.** The Node twin's lock is a file; the n8n export uses
+  its own execution data. Two concurrent workers need a shared store — the
+  Postgres variant in `docs/RESULTS.md` is the fix.
+- **Sheets append is not transactional.** A timeout can write the row and still
+  report failure; the dead letter keeps the full payload and replay is
+  idempotent on `request_id`, so the result is one row, never zero.
+- **PII is plaintext.** Name, email, phone and free text land unencrypted in a
+  sheet and an email. Gmail quota and token revocation fail silently.
+- **Priority is keyword rules, not language understanding**, and the live probe
+  verified the Gmail side only — no sheet row was confirmed from the hosted
+  instance.
+
+---
+
 ## Not included
 
-Signing up for Agentplace and building the Luna agent needs an account, so the
-agent itself is the prompt + contract, not a live link.
+The Agentplace account, the Google Sheets and Gmail credentials, and the imported
+n8n workflow itself. The agent is live at the URL above, but its `submit_request`
+tool has to be pointed at the imported webhook once that workflow exists.
